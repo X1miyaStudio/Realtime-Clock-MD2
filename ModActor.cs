@@ -2,7 +2,6 @@ using NeoRune;
 using UE.CoreUObject;
 using UE.Engine;
 using UE.InputCore;
-using UE.Minimap;
 using UE.UMG;
 
 namespace RealtimeClock;
@@ -18,9 +17,14 @@ public class ClockOverlayWidget : ScreenWidget
         var tree = Ui.Tree(this);
         if (tree == null) return;
 
-        label = Ui.Text(tree, "00:00", 20);
+        label = UGameplayStatics.SpawnObject(Unreal.ClassOf<UTextBlock>(), tree) as UTextBlock;
         if (label != null)
         {
+            label.SetText("00:00");
+            var font = label.Font;
+            font.Size = 20;
+            label.SetFont(font);
+            label.SetColorAndOpacity(Ui.SlateColor(Ui.Color(1f, 1f, 1f, 1f)));
             label.SetShadowOffset(new FVector2D { X = 1.0, Y = 1.0 });
             label.SetShadowColorAndOpacity(Ui.Color(0.03f, 0.03f, 0.05f, 0.95f));
         }
@@ -41,8 +45,7 @@ public class ClockOverlayWidget : ScreenWidget
         if (label != null)
         {
             label.SetText(text);
-            var font = UMinimapHelpersLibrary.GetDefaultFont();
-            if (font.FontObject == null) font = label.Font;
+            var font = label.Font;
             font.Size = fontSize;
             label.SetFont(font);
             label.SetColorAndOpacity(Ui.SlateColor(textColor));
