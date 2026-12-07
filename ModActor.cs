@@ -1,7 +1,9 @@
+using System;
 using NeoRune;
 using UE.CoreUObject;
 using UE.Engine;
 using UE.InputCore;
+using UE.Minimap;
 using UE.UMG;
 
 namespace RealtimeClock;
@@ -10,7 +12,17 @@ namespace RealtimeClock;
 public class ClockOverlayWidget : ScreenWidget
 {
     UBorder? innerPanel;
+    UBorder? bevelPanel;
+    UBorder? outlinePanel;
     UTextBlock? label;
+
+    string? lastText;
+    int lastFontSize;
+    FLinearColor lastTextColor;
+    bool hasLastTextColor;
+    float lastBgOpacity;
+    bool hasLastBgOpacity;
+    bool hasGameFont;
 
     public override void OnInitialized()
     {
@@ -21,38 +33,78 @@ public class ClockOverlayWidget : ScreenWidget
         if (label != null)
         {
             label.SetText("00:00");
-            var font = label.Font;
-            font.Size = 20;
-            label.SetFont(font);
+            ApplyFont(20);
             label.SetColorAndOpacity(Ui.SlateColor(Ui.Color(1f, 1f, 1f, 1f)));
             label.SetShadowOffset(new FVector2D { X = 1.0, Y = 1.0 });
             label.SetShadowColorAndOpacity(Ui.Color(0.03f, 0.03f, 0.05f, 0.95f));
         }
 
         innerPanel = Ui.Panel(tree, label, Ui.Color(0.08f, 0.10f, 0.135f, 0.88f), 6f);
-        var bevel = Ui.Panel(tree, innerPanel, Ui.Color(0.24f, 0.28f, 0.35f, 0.92f), 1f);
-        var outline = Ui.Panel(tree, bevel, Ui.Color(0.035f, 0.04f, 0.055f, 0.95f), 2f);
-        if (outline != null)
+        bevelPanel = Ui.Panel(tree, innerPanel, Ui.Color(0.24f, 0.28f, 0.35f, 0.92f), 1f);
+        outlinePanel = Ui.Panel(tree, bevelPanel, Ui.Color(0.035f, 0.04f, 0.055f, 0.95f), 2f);
+        if (outlinePanel != null)
         {
-            outline.SetVisibility(ESlateVisibility.HitTestInvisible);
-            tree.RootWidget = outline;
+            outlinePanel.SetVisibility(ESlateVisibility.HitTestInvisible);
+            tree.RootWidget = outlinePanel;
         }
         SetVisibility(ESlateVisibility.HitTestInvisible);
+    }
+
+    void ApplyFont(int fontSize)
+    {
+        if (label == null) return;
+        var font = UMinimapHelpersLibrary.GetDefaultFont();
+        if (font.FontObject != null)
+        {
+            hasGameFont = true;
+        }
+        else
+        {
+            font = label.Font;
+        }
+        font.Size = fontSize;
+        label.SetFont(font);
+        lastFontSize = fontSize;
     }
 
     public void UpdateDisplay(string text, int fontSize, FLinearColor textColor, float bgOpacity)
     {
         if (label != null)
         {
-            label.SetText(text);
-            var font = label.Font;
-            font.Size = fontSize;
-            label.SetFont(font);
-            label.SetColorAndOpacity(Ui.SlateColor(textColor));
+            if (text != lastText)
+            {
+                label.SetText(text);
+                lastText = text;
+            }
+
+            if (fontSize != lastFontSize || !hasGameFont)
+            {
+                ApplyFont(fontSize);
+            }
+
+            if (!hasLastTextColor ||
+                textColor.R != lastTextColor.R ||
+                textColor.G != lastTextColor.G ||
+                textColor.B != lastTextColor.B ||
+                textColor.A != lastTextColor.A)
+            {
+                label.SetColorAndOpacity(Ui.SlateColor(textColor));
+                lastTextColor = textColor;
+                hasLastTextColor = true;
+            }
         }
-        if (innerPanel != null)
+
+        if (!hasLastBgOpacity || Math.Abs(bgOpacity - lastBgOpacity) > 0.001f)
         {
-            innerPanel.SetBrushColor(Ui.Color(0.08f, 0.10f, 0.135f, bgOpacity));
+            float innerAlpha = bgOpacity <= 0.01f ? 0f : bgOpacity;
+            float bevelAlpha = bgOpacity <= 0.01f ? 0f : bgOpacity * 0.92f;
+            float outlineAlpha = bgOpacity <= 0.01f ? 0f : bgOpacity * 0.95f;
+
+            innerPanel?.SetBrushColor(Ui.Color(0.08f, 0.10f, 0.135f, innerAlpha));
+            bevelPanel?.SetBrushColor(Ui.Color(0.24f, 0.28f, 0.35f, bevelAlpha));
+            outlinePanel?.SetBrushColor(Ui.Color(0.035f, 0.04f, 0.055f, outlineAlpha));
+            lastBgOpacity = bgOpacity;
+            hasLastBgOpacity = true;
         }
     }
 }
@@ -75,6 +127,7 @@ public class ModActor : AActor, IModSettings
 {
     bool enabled = true;
     FKey toggleKey = new FKey { KeyName = "F9" };
+    FKey toggleKeySecondary = new FKey { KeyName = "None" };
     bool showInMenus = true;
     bool aboveUi = true;
     bool format24h = true;
@@ -89,6 +142,7 @@ public class ModActor : AActor, IModSettings
     ClockOverlayWidget? widget;
     PausableTimer? tickTimer;
     KeyListener? keyListener;
+    KeyListener? secondaryKeyListener;
     bool isMenuLevel;
 
     protected override void ReceiveBeginPlay()
@@ -102,12 +156,14 @@ public class ModActor : AActor, IModSettings
         if (tickTimer != null) tickTimer.Fired += RefreshClock;
 
         ApplyVisibilityAndLayout();
-        RefreshClock();
     }
 
     protected override void ReceiveEndPlay(EEndPlayReason EndPlayReason)
     {
         keyListener?.Stop();
+        secondaryKeyListener?.Stop();
+        keyListener = null;
+        secondaryKeyListener = null;
         tickTimer?.Stop();
         widget?.Hide();
     }
@@ -127,13 +183,13 @@ public class ModActor : AActor, IModSettings
         else if (id == "bg_opacity") bgOpacity = ModSettings.ToNumber(value);
 
         ApplyVisibilityAndLayout();
-        RefreshClock();
     }
 
     public void OnKeybindChanged(string id, FKey key, FKey secondaryKey)
     {
         if (id != "toggle_key") return;
         toggleKey = key;
+        toggleKeySecondary = secondaryKey;
         ListenToKey();
     }
 
@@ -141,6 +197,7 @@ public class ModActor : AActor, IModSettings
     {
         enabled = true;
         toggleKey = new FKey { KeyName = "F9" };
+        toggleKeySecondary = new FKey { KeyName = "None" };
         showInMenus = true;
         aboveUi = true;
         format24h = true;
@@ -154,14 +211,36 @@ public class ModActor : AActor, IModSettings
 
         ListenToKey();
         ApplyVisibilityAndLayout();
-        RefreshClock();
     }
 
     void ListenToKey()
     {
         keyListener?.Stop();
-        keyListener = Input.OnKey(this, toggleKey);
-        if (keyListener != null) keyListener.Pressed += OnToggleKeyPressed;
+        secondaryKeyListener?.Stop();
+        keyListener = null;
+        secondaryKeyListener = null;
+
+        if (UKismetInputLibrary.Key_IsValid(toggleKey))
+        {
+            keyListener = Input.OnKey(this, toggleKey);
+            if (keyListener != null) keyListener.Pressed += OnToggleKeyPressed;
+        }
+
+        if (UKismetInputLibrary.Key_IsValid(toggleKeySecondary))
+        {
+            secondaryKeyListener = Input.OnKey(this, toggleKeySecondary);
+            if (secondaryKeyListener != null) secondaryKeyListener.Pressed += OnToggleKeyPressed;
+        }
+    }
+
+    void EnsureKeyListeners()
+    {
+        bool needPrimary = keyListener == null && UKismetInputLibrary.Key_IsValid(toggleKey);
+        bool needSecondary = secondaryKeyListener == null && UKismetInputLibrary.Key_IsValid(toggleKeySecondary);
+        if ((needPrimary || needSecondary) && World.PlayerController(this) != null)
+        {
+            ListenToKey();
+        }
     }
 
     void OnToggleKeyPressed()
@@ -169,7 +248,6 @@ public class ModActor : AActor, IModSettings
         enabled = !enabled;
         ModSettings.SetBool(this, "enabled", enabled);
         ApplyVisibilityAndLayout();
-        RefreshClock();
     }
 
     bool ShouldShow() => enabled && (!isMenuLevel || showInMenus);
@@ -192,6 +270,9 @@ public class ModActor : AActor, IModSettings
             widget.Hide();
         }
 
+        // Update text, font size, color, and opacity BEFORE ShowAt() so Place() measures the final bounds.
+        RefreshClock();
+
         var anchor = ClockLogic.GetAnchor(position);
         var offset = ClockLogic.GetSignedOffset(position, offsetX, offsetY);
         int zOrder = (aboveUi || isMenuLevel) ? ScreenWidget.AboveGameUI : ScreenWidget.UnderGameUI;
@@ -200,6 +281,8 @@ public class ModActor : AActor, IModSettings
 
     void RefreshClock()
     {
+        EnsureKeyListeners();
+
         if (widget == null || !ShouldShow()) return;
 
         var now = UKismetMathLibrary.Now();
