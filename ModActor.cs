@@ -3,7 +3,6 @@ using NeoRune;
 using UE.CoreUObject;
 using UE.Engine;
 using UE.InputCore;
-using UE.Minimap;
 using UE.UMG;
 
 namespace RealtimeClock;
@@ -53,15 +52,8 @@ public class ClockOverlayWidget : ScreenWidget
     void ApplyFont(int fontSize)
     {
         if (label == null) return;
-        var font = UMinimapHelpersLibrary.GetDefaultFont();
-        if (font.FontObject != null)
-        {
-            hasGameFont = true;
-        }
-        else
-        {
-            font = label.Font;
-        }
+        var font = label.Font;
+        hasGameFont = true;
         font.Size = fontSize;
         label.SetFont(font);
         lastFontSize = fontSize;
